@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Baby Week Tracker</title>
+<meta name="claude:search" content="A phone-friendly weekly baby care checklist. Parents tick daily feeds, diapers, hygiene, sleep and tummy time, keep notes, and export a weekly Excel report with charts.">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<style>
+:root{--bg:#f3f7f8;--card:#fff;--ink:#14272e;--p:#1f4e5f;--on:#fff;--soft:#dcebef;--ok:#1d7a4f;box-sizing:border-box;color-scheme:light;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root{--bg:#0f191d;--card:#18272d;--ink:#e8f1f3;--p:#8ccbdc;--on:#0f191d;--soft:#244049;--ok:#6fd3a0;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;font:17px/1.35 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{position:sticky;top:env(safe-area-inset-top,0px);background:var(--card);padding:8px;z-index:2;border-bottom:1px solid var(--soft)}
+button,input,textarea{font:inherit;color:inherit;border:1px solid var(--soft);border-radius:10px;background:var(--card);padding:8px;min-height:46px}
+input,textarea{width:100%}button.sel{background:var(--p);color:var(--on)}
+.row{display:flex;gap:6px;align-items:center;justify-content:space-between}
+#days{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:3px;margin-top:6px}#days button{padding:4px 0;font-size:14px}
+#wrap{display:flex;align-items:flex-start}
+nav{width:74px;flex:none;display:flex;flex-direction:column;gap:6px;padding:8px 6px;position:sticky;top:120px}
+nav button{font-size:12px;padding:6px 2px;min-height:56px}
+main{flex:1;min-width:0;max-width:640px;padding:8px 8px 40px 2px}
+.c{background:var(--card);border-radius:14px;padding:12px;margin-bottom:10px}
+.c .row{margin-top:8px}.n{font-size:24px;font-weight:700;min-width:80px;text-align:center}.ok{color:var(--ok)}.st{width:56px;font-size:24px}
+.sc{overflow-x:auto}table{border-collapse:collapse;font-size:14px}th,td{border:1px solid var(--soft);padding:4px;text-align:left}th:first-child,td:first-child{position:sticky;left:0;background:var(--card)}td input{min-width:52px;padding:4px;border-radius:6px}
+h2{margin:4px 0 10px;font-size:20px}
+</style></head><body>
+<header><div class="row"><button id="prev" aria-label="Previous week">‹</button><b id="range"></b><button id="next" aria-label="Next week">›</button></div><div id="days"></div></header>
+<div id="wrap"><nav id="nav"></nav><main id="main"></main></div>
+<script>
+const S={Feed:[['feed','Feeds',8],['burp','Burps',8],['vitd','Vitamin D (if any breast milk)',1],['wash','Bottles / pump washed',1]],
+Diaper:[['wet','Wet diapers',6],['dirty','Dirty diapers',0],['rash','Rash check / cream',1]],
+Care:[['wipe','Face, folds, hands wiped',1],['cord','Cord dry, no redness or smell',1],['bath','Bath (2–3 a week)',0]],
+Sleep:[['back','Sleeps on back, clear crib',0],['temp','Temperature feel check',2]],
+Play:[['tummy','Tummy time sessions',2],['bond','Skin-to-skin, talk, read',2]],Log:[],Report:[]};
+const T=['7–9 am','9–11 am','11 am–1 pm','1–3 pm','3–5 pm','5–7 pm','7–9 pm','9–11 pm','11 pm–1 am','1–3 am','3–5 am','5–7 am'],L=[['feed','Feed (side / mL)'],['wet','Wet'],['dirty','Dirty'],['sleep','Sleep'],['note','Notes']];
+let help=false;
+const ICON={Feed:'🍼',Diaper:'🧷',Care:'🛁',Sleep:'🌙',Play:'🤸',Log:'🕒',Help:'⚠️',Report:'📊'};
+const $=i=>document.getElementById(i),esc=s=>String(s??'').replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const key=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const add=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n);
+let today=new Date(),mon=add(today,-((today.getDay()+6)%7)),day=(today.getDay()+6)%7,tab='Feed',db=null,dl=null,D={},armed=false,msg='';
+try{D=JSON.parse(localStorage.getItem('bw'))||{}}catch(e){}
+const cache=()=>{try{localStorage.setItem('bw',JSON.stringify(D))}catch(e){}};
+const dk=i=>key(add(mon,i)),rec=i=>D[dk(i)]||{};
+const list=(r,k)=>Array.isArray(r[k])?r[k]:[];
+const sum=a=>a.reduce((t,x)=>t+(Number(x)||0),0);
+async function save(f,v){const k=dk(day);(D[k]=D[k]||{})[f]=v;cache();
+ if(db){const ref=db.doc('days/'+k);try{await ref.update({[f]:v})}catch(e){try{const s=await ref.get();if(!s.exists)await ref.set(D[k]);else throw e}catch(x){alertMsg('Could not sync. Saved on this phone only.')}}}}
+function alertMsg(t){msg=t;render()}
+const fmt=d=>d.toLocaleDateString('en-CA',{month:'short',day:'numeric'});
+function numbers(f,label,unit){const a=list(rec(day),f);return `<div class="c"><b>${label}</b> · total ${+sum(a).toFixed(1)} ${unit}${[...a,''].map((v,i)=>`<div class="row"><span>${i+1}</span><input type="number" min="0" step="any" inputmode="decimal" data-l="${f}" data-i="${i}" value="${esc(v)}" placeholder="${unit}" aria-label="${label} ${i+1}"></div>`).join('')}</div>`}
+function render(){
+ $('range').textContent=fmt(mon)+' – '+fmt(add(mon,6));
+ $('days').innerHTML='Mon Tue Wed Thu Fri Sat Sun'.split(' ').map((n,i)=>`<button data-d="${i}" class="${i==day?'sel':''}">${n}<br>${add(mon,i).getDate()}${Object.keys(rec(i)).length?' ✓':''}</button>`).join('')+`<button id="help" class="${help?'sel':''}">⚠️<br>Help</button>`;
+ $('nav').innerHTML=Object.keys(S).map(t=>`<button data-t="${t}" class="${t==tab?'sel':''}">${ICON[t]}<br>${t}</button>`).join('');
+ const r=rec(day);let h=`<h2>${help?'When to get help':tab}</h2>`+(msg?`<div class="c" role="status">${esc(msg)}</div>`:'');
+ if(help){$('main').innerHTML=h+`<div class="c"><p><b>Call 911:</b> trouble breathing, blue or grey lips or skin, limp or very hard to wake, seizure.</p><p><b>IWK Emergency now:</b> under 3 months with rectal temperature 38.0 °C or higher. No fever medicine first.</p><p><b>Same day (doctor or 811):</b> refusing several feeds, few wet diapers, green or repeated forceful vomiting, spreading yellow colour, white, red or (after the first days) black stool, red or smelly cord, below 36.5 °C armpit.</p></div>`;return}
+ h+=S[tab].map(([id,l,g])=>{const v=Number(r[id])||0;return `<div class="c"><b>${l}</b><div class="row"><button class="st" data-c="${id}" data-s="-1" aria-label="less ${l}">−</button><span class="n ${g&&v>=g?'ok':''}">${v}${g?' / '+g:''}</span><button class="st sel" data-c="${id}" data-s="1" aria-label="add ${l}">+</button></div></div>`}).join('');
+ if(tab=='Sleep')h+=numbers('naps','Hours slept, each nap','h');
+ if(tab=='Play')h+=numbers('mins','Tummy time minutes','min');
+ if(tab=='Report'){const s=stats();h+=`<div class="c sc">${totals(s.table)}<p>Averages use only days with entries. Today may be incomplete.</p></div><div class="c">${s.patterns.map(p=>'<p>'+esc(p)+'</p>').join('')}</div><div class="c"><label for="em">Send to (email)</label><input id="em" type="email" autocomplete="email"><div class="row"><button id="xl" class="sel">1. Save Excel</button><button id="mail">2. Email summary</button></div><p>Attach the saved Excel file to the email before sending.</p><textarea id="sumtxt" rows="6" readonly>${esc(s.text)}</textarea></div><button id="reset" ${new Date().getDay()?'disabled':''}>${new Date().getDay()?'Reset available on Sunday':armed?'Tap again to erase this week':'Reset this week'}</button>`}
+ else if(tab=='Log')h+=`<div class="c sc"><table><tr><th>Time</th>${L.map(c=>'<th>'+c[1]+'</th>').join('')}</tr>${T.map((t,i)=>'<tr><td>'+t+'</td>'+L.map(([k,l])=>`<td><input data-n="log${i}_${k}" value="${esc(r['log'+i+'_'+k])}" aria-label="${t} ${l}" ${k=='note'?'style="min-width:150px"':''}></td>`).join('')+'</tr>').join('')}</table></div><p>7 am to 7 am, in 2-hour rows. Swipe sideways for more.</p>`;
+ else h+=`<div class="c"><label for="note">Notes</label><textarea id="note" rows="3" data-n="n_${tab}">${esc(r['n_'+tab])}</textarea></div>`;
+ $('main').innerHTML=h}
+const dayName=k=>new Date(k+'T12:00').toLocaleDateString('en-CA',{weekday:'short',month:'short',day:'numeric'});
+const HEAD=['Item','Total','Avg / day','Expected / day','Compared','Highest (day)'];
+const M=[['feed','Feeds','8–12 (6–10 from week 7)',a=>a>12?'Above':a>=8?'Within':a>=6?'Fine only from week 7':'Below'],['wet','Wet diapers','6+ after day 5',a=>a>=6?'Meets':'Below'],['dirty','Dirty diapers','Varies',()=>'–'],['sleep','Sleep (h)','14–17',a=>a>17?'Above':a>=14?'Within':'Below'],['tummy','Tummy (min)','30 (build up to it)',a=>a>=30?'Meets':'Building up'],['vitd','Vitamin D','1',a=>a>=1?'Meets':'Below']];
+const totals=t=>'<table><tr>'+HEAD.map(x=>'<th>'+x+'</th>').join('')+'</tr>'+t.map(r=>'<tr>'+r.map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')+'</table>';
+function stats(){
+ const rows=[0,1,2,3,4,5,6].map(i=>{const r=rec(i);return{date:dk(i),used:Object.keys(r).length>0,feed:+r.feed||0,wet:+r.wet||0,dirty:+r.dirty||0,sleep:sum(list(r,'naps')),tummy:sum(list(r,'mins')),vitd:+r.vitd||0,r}});
+ const u=rows.filter(x=>x.used),p=[],notes=[];
+ rows.forEach(x=>Object.keys(S).forEach(t=>{if(x.r['n_'+t])notes.push([x.date,t,String(x.r['n_'+t])])}));
+ if(!u.length)p.push('No records yet this week.');else{
+  p.push(`Days with records: ${u.length} of 7`);
+  [['feed','Feeds'],['wet','Wet diapers'],['dirty','Dirty diapers'],['sleep','Sleep hours'],['tummy','Tummy minutes']].forEach(([k,l])=>{const v=u.filter(x=>x[k]>0);if(!v.length)return;const a=sum(v.map(x=>x[k]))/v.length,hi=v.reduce((m,x)=>x[k]>m[k]?x:m);let t='';if(v.length>3){const n=v.length>>1,c=sum(v.slice(-n).map(x=>x[k]))/n-sum(v.slice(0,n).map(x=>x[k]))/n;t=c>a*.1?', rising':c<-a*.1?', falling':', steady'}if(t)p.push(l+t.replace(',',':'))});
+  const low=u.filter(x=>x.wet<6&&x.date<key(today));if(low.length)p.push(`Under 6 wet diapers recorded on ${low.map(x=>x.date).join(', ')}. After day 5 of life, check with a nurse or doctor (811) if this is accurate.`);
+  p.push(`Vitamin D ticked on ${u.filter(x=>x.vitd).length} of ${u.length} recorded days`)}
+rows.forEach(x=>T.forEach((t,i)=>{const v=L.filter(c=>x.r['log'+i+'_'+c[0]]).map(c=>c[1]+': '+x.r['log'+i+'_'+c[0]]);if(v.length)notes.push([x.date,'Log '+t,v.join(', ')])}));
+ const table=M.map(([k,l,e,f])=>{const v=rows.filter(x=>x[k]>0);if(!v.length)return[l,0,'–',e,'No entries','–'];const tot=sum(v.map(x=>x[k])),a=tot/v.length,hi=v.reduce((m,x)=>x[k]>m[k]?x:m);return[l,+tot.toFixed(1),+a.toFixed(1),e,f(a),+hi[k].toFixed(1)+' on '+dayName(hi.date)]});
+ return{table,rows,patterns:p,notes,text:`Baby weekly report ${dk(0)} to ${dk(6)}\n\n${table.map(r=>`${r[0]}: total ${r[1]}, avg ${r[2]}, expected ${r[3]} (${r[4]}), highest ${r[5]}`).join('\n')}\n\n${p.join('\n')}\n\nNotes:\n${notes.map(n=>n.join(' · ')).join('\n')||'none'}`}}
+function chart(rows,k,title){const c=document.createElement('canvas');c.width=640;c.height=300;const g=c.getContext('2d'),m=Math.max(1,...rows.map(x=>x[k]));g.fillStyle='#fff';g.fillRect(0,0,640,300);g.font='18px sans-serif';g.textAlign='center';g.fillStyle='#14272e';g.fillText(title,320,26);rows.forEach((x,i)=>{const h=x[k]/m*200,X=30+i*86;g.fillStyle='#1f4e5f';g.fillRect(X,260-h,56,h);g.fillStyle='#14272e';g.fillText(+x[k].toFixed(1),X+28,252-h);g.fillText(x.date.slice(5),X+28,285)});return c.toDataURL('image/png')}
+async function excel(){
+ if(!window.ExcelJS)return alertMsg('Excel tool did not load. Check the connection and reopen.');
+ const s=stats(),w=new ExcelJS.Workbook(),a=w.addWorksheet('Summary'),b=w.addWorksheet('Daily records'),n=w.addWorksheet('Notes'),c=w.addWorksheet('Graphs');
+ a.columns=[{width:100}];a.addRow(['Weekly report '+dk(0)+' to '+dk(6)]).font={bold:true,size:16};s.patterns.forEach(p=>a.addRow([p]).alignment={wrapText:true});
+ const q=w.addWorksheet('Totals vs expected');q.addRow(HEAD).font={bold:true};s.table.forEach(r=>q.addRow(r));q.columns.forEach(x=>x.width=24);
+ const tasks=Object.values(S).flat();
+ b.addRow(['Date',...tasks.map(t=>t[1]),'Sleep hours','Tummy minutes']).font={bold:true};s.rows.forEach(x=>b.addRow([x.date,...tasks.map(t=>Number(x.r[t[0]])||0),x.sleep,x.tummy]));b.columns.forEach(x=>x.width=18);
+ n.columns=[{header:'Date',width:14},{header:'Section',width:12},{header:'Note',width:90}];s.notes.forEach(x=>n.addRow(x).alignment={wrapText:true,vertical:'top'});
+ [['feed','Feeds'],['wet','Wet diapers'],['sleep','Sleep hours'],['tummy','Tummy minutes']].forEach(([k,t],i)=>c.addImage(w.addImage({base64:chart(s.rows,k,t),extension:'png'}),{tl:{col:0,row:i*16},ext:{width:640,height:300}}));
+ const blob=new Blob([await w.xlsx.writeBuffer()],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+ try{if(!dl)throw 0;await dl.save({filename:'baby-week-'+dk(0)+'.xlsx',data:blob});alertMsg('Excel file handed to your phone to save.')}catch(e){alertMsg('The file was not saved. Open the published page in a browser and try again.')}}
+document.addEventListener('click',async e=>{const t=e.target.closest('button');if(!t)return;const d=t.dataset;if(t.id!='reset')armed=false;if(t.id!='xl')msg='';
+ if(t.id=='help')help=true;else if(d.d){day=+d.d;help=false}else if(d.t){tab=d.t;help=false;scrollTo(0,0)}else if(d.c)save(d.c,Math.max(0,(+rec(day)[d.c]||0)+ +d.s));
+ else if(t.id=='prev')mon=add(mon,-7);else if(t.id=='next')mon=add(mon,7);
+ else if(t.id=='xl')return excel();
+ else if(t.id=='mail'){const to=$('em').value.trim();if(!/^\S+@\S+\.\S+$/.test(to))return alertMsg('Enter a valid email address first.');const a=document.createElement('a');a.href='mailto:'+encodeURIComponent(to)+'?subject='+encodeURIComponent('Baby weekly report '+dk(0))+'&body='+encodeURIComponent(stats().text.slice(0,1500));a.target='_blank';document.body.append(a);a.click();a.remove();msg='If no email app opened, copy the summary below into an email.';const v=to;render();$('em').value=v;return}
+ else if(t.id=='reset'){if(new Date().getDay())return;if(!armed)armed=true;else{armed=false;for(let i=0;i<7;i++){const k=dk(i);if(D[k]){delete D[k];if(db)try{await db.doc('days/'+k).delete()}catch(x){msg='Could not erase the shared copy.'}}}cache()}}
+ render()});
+document.addEventListener('change',e=>{const t=e.target,d=t.dataset;if(d.n)save(d.n,t.value.slice(0,2000));else if(d.l){const a=[...list(rec(day),d.l)];a[+d.i]=Math.max(0,+t.value||0);save(d.l,a.filter(x=>x>0));setTimeout(render,50)}});
+render();
+(async()=>{if(!window.claude)return;dl=await claude.use('downloads');db=await claude.use('db');
+ if(db)db.collection('days').onSnapshot(s=>{s.docs.forEach(x=>D[x.id]={...x.data(),_s:1});if(!s.metadata?.fromCache)Object.keys(D).forEach(k=>{if(D[k]._s&&!s.docs.some(x=>x.id==k))delete D[k]});cache();if(!/INPUT|TEXTAREA/.test(document.activeElement.tagName))render()},()=>alertMsg('Shared records unavailable. Using this phone only.'))})();
+</script></body></html>
